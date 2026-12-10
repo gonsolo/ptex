@@ -615,6 +615,11 @@ class PtexTexture {
         be cast to the appropriate type.
      */
     virtual void* getConstantData(int faceid) = 0;
+
+    /** Like getData(faceid, res), but for data encoded as value = linear^(1/gamma): a reduced resolution is
+        averaged in linear light from the full resolution and encoded again, instead of averaging the encoded
+        values.  The alpha channel is taken as linear.  Stored mip-maps are not used for reduced resolutions. */
+    virtual PtexFaceData* getDataLinearReduced(int faceid, Ptex::Res res, float /*gamma*/) { return getData(faceid, res); }
 };
 
 
@@ -965,11 +970,15 @@ class PtexFilter {
         bool lerp;              ///< Interpolate between mipmap levels.
         float sharpness;        ///< Filter sharpness, 0..1 (for general bi-cubic filter only).
         bool noedgeblend;       ///< Disable cross-face filtering.  Useful for debugging or rendering on polys.
+        float gamma;            ///< Encoding of the texture data: if not 1, texels are decoded as value^gamma before
+                                ///< filtering (except the alpha channel), reductions are averaged after decoding, and
+                                ///< the result is linear.  Not supported by the triangle filter yet, nor combined with
+                                ///< a texture opened with premultiply.
 
         /// Constructor - sets defaults
-        Options(FilterType filter_=f_box, bool lerp_=0, float sharpness_=0, bool noedgeblend_=0) :
+        Options(FilterType filter_=f_box, bool lerp_=0, float sharpness_=0, bool noedgeblend_=0, float gamma_=1) :
             __structSize(sizeof(Options)),
-            filter(filter_), lerp(lerp_), sharpness(sharpness_), noedgeblend(noedgeblend_) {}
+            filter(filter_), lerp(lerp_), sharpness(sharpness_), noedgeblend(noedgeblend_), gamma(gamma_) {}
     };
 
 

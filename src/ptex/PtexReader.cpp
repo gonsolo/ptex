@@ -34,7 +34,10 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGES.
 */
 
 #include "PtexPlatform.h"
+#include <algorithm>
 #include <climits>
+#include <cmath>
+#include <vector>
 #include <iostream>
 #include <sstream>
 #include <stdio.h>
@@ -758,6 +761,80 @@ PtexFaceData* PtexReader::getData(int faceid)
     // get level zero (full) res face
     Level* level = getLevel(0);
     FaceData* face = getFace(0, level, faceid, fi.res);
+    return face;
+}
+
+
+PtexFaceData* PtexReader::getDataLinearReduced(int faceid, Res res, float gamma)
+{
+    if (!_ok || faceid < 0 || size_t(faceid) >= _header.nfaces || gamma == 1.0f || !(gamma > 0)) {
+        return getData(faceid, res);
+    }
+    FaceInfo& fi = _faceinfo[faceid];
+    int redu = fi.res.ulog2 - res.ulog2, redv = fi.res.vlog2 - res.vlog2;
+    if (fi.isConstant() || res.ulog2 < 0 || res.vlog2 < 0 || redu < 0 || redv < 0 || (redu == 0 && redv == 0) ||
+        (_header.meshtype == mt_triangle && redu != redv)) {
+        return getData(faceid, res);
+    }
+
+    ReductionKey key(faceid, res, uint16_t(std::max(1.0f, std::min(gamma * 4096.0f, 65535.0f))));
+    FaceData* face = _reductions.get(key);
+    if (face) {
+        return face;
+    }
+
+    // decode the full-resolution face to float
+    int nchan = _header.nchannels, alpha = alphaChannel();
+    size_t npixels = fi.res.size64();
+    std::vector<char> raw(npixels * _pixelsize);
+    getData(faceid, static_cast<void*>(raw.data()), 0);
+    std::vector<float> img(npixels * nchan), tmp;
+    ConvertToFloat(img.data(), raw.data(), datatype(), int(npixels * nchan));
+    for (size_t i = 0; i < npixels; i++) {
+        float* p = &img[i * nchan];
+        for (int c = 0; c < nchan; c++) {
+            if (c != alpha) p[c] = std::pow(std::max(p[c], 0.0f), gamma);
+        }
+        // reductions are premultiplied by alpha
+        if (_header.hasAlpha() && !_premultiply) {
+            for (int c = 0; c < nchan; c++) {
+                if (c != alpha) p[c] *= p[alpha];
+            }
+        }
+    }
+
+    // halve until the requested resolution is reached
+    Res cur = fi.res;
+    while (cur.ulog2 > res.ulog2 || cur.vlog2 > res.vlog2) {
+        bool du = cur.ulog2 > res.ulog2, dv = cur.vlog2 > res.vlog2;
+        Res next(int8_t(cur.ulog2 - du), int8_t(cur.vlog2 - dv));
+        PtexUtils::ReduceFn* fn = _header.meshtype == mt_triangle ? PtexUtils::reduceTri
+            : du && dv ? PtexUtils::reduce : du ? PtexUtils::reduceu : PtexUtils::reducev;
+        tmp.resize(next.size64() * nchan);
+        int pixel = int(sizeof(float)) * nchan;
+        fn(img.data(), pixel * cur.u(), cur.u(), cur.v(), tmp.data(), pixel * next.u(), dt_float, nchan);
+        img.swap(tmp);
+        cur = next;
+    }
+
+    // encode again, in the file's data type
+    size_t nvalues = res.size64() * nchan;
+    for (size_t i = 0; i < nvalues; i++) {
+        if (int(i % nchan) != alpha) img[i] = std::pow(std::max(img[i], 0.0f), 1.0f / gamma);
+    }
+    int memsize = _pixelsize * int(res.size64());
+    PackedFace* packed = new PackedFace(res, _pixelsize, memsize);
+    ConvertFromFloat(packed->data(), img.data(), datatype(), int(nvalues));
+    FaceData* newface = packed;
+
+    size_t tableNewMemUsed = 0;
+    face = _reductions.tryInsert(key, newface, tableNewMemUsed);
+    if (face != newface) {
+        delete newface;
+    }
+    else {
+        increaseMemUsed(sizeof(PackedFace) + memsize + tableNewMemUsed);
+    }
     return face;
 }
 

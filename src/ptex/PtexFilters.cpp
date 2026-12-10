@@ -34,6 +34,8 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGES.
 */
 
 #include "PtexPlatform.h"
+#include <algorithm>
+#include <cmath>
 #include "Ptexture.h"
 #include "PtexSeparableFilter.h"
 #include "PtexSeparableKernel.h"
@@ -42,10 +44,29 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGES.
 PTEX_NAMESPACE_BEGIN
 
 /** Point-sampling filter for rectangular textures */
+namespace {
+    // the gamma option, 1 if the caller's Options struct predates it
+    float pointGamma(const PtexFilter::Options& opts)
+    {
+        bool has = opts.__structSize >= int((const char*)(&opts.gamma + 1) - (const char*)&opts);
+        return has && opts.gamma > 0 ? opts.gamma : 1.0f;
+    }
+
+    void decodePoint(PtexTexture* tx, float gamma, float* result, int firstchan, int nchannels)
+    {
+        if (gamma == 1.0f) return;
+        int n = std::min(nchannels, tx->numChannels() - firstchan), alpha = tx->alphaChannel() - firstchan;
+        for (int c = 0; c < n; c++) {
+            if (c != alpha) result[c] = std::pow(std::max(result[c], 0.0f), gamma);
+        }
+    }
+}
+
+
 class PtexPointFilter : public PtexFilter
 {
  public:
-    PtexPointFilter(PtexTexture* tx) : _tx(tx) {}
+    PtexPointFilter(PtexTexture* tx, const PtexFilter::Options& opts) : _tx(tx), _gamma(pointGamma(opts)) {}
     virtual void release() { delete this; }
     virtual void eval(float* result, int firstchan, int nchannels,
                       int faceid, float u, float v,
@@ -59,10 +80,12 @@ class PtexPointFilter : public PtexFilter
         int ui = std::clamp(int(u*(float)resu), 0, resu-1);
         int vi = std::clamp(int(v*(float)resv), 0, resv-1);
         _tx->getPixel(faceid, ui, vi, result, firstchan, nchannels);
+        decodePoint(_tx, _gamma, result, firstchan, nchannels);
     }
 
  private:
     PtexTexture* _tx;
+    float _gamma;
 };
 
 
@@ -70,7 +93,7 @@ class PtexPointFilter : public PtexFilter
 class PtexPointFilterTri : public PtexFilter
 {
  public:
-    PtexPointFilterTri(PtexTexture* tx) : _tx(tx) {}
+    PtexPointFilterTri(PtexTexture* tx, const PtexFilter::Options& opts) : _tx(tx), _gamma(pointGamma(opts)) {}
     virtual void release() { delete this; }
     virtual void eval(float* result, int firstchan, int nchannels,
                       int faceid, float u, float v,
@@ -95,10 +118,12 @@ class PtexPointFilterTri : public PtexFilter
             // "odd" triangles are stored in upper-right half-texture
             _tx->getPixel(faceid, resm1-vi, resm1-ui, result, firstchan, nchannels);
         }
+        decodePoint(_tx, _gamma, result, firstchan, nchannels);
     }
 
  private:
     PtexTexture* _tx;
+    float _gamma;
 };
 
 
@@ -421,7 +446,7 @@ PtexFilter* PtexFilter::getFilter(PtexTexture* tex, const PtexFilter::Options& o
     switch (tex->meshType()) {
     case Ptex::mt_quad:
         switch (opts.filter) {
-        case f_point:       return new PtexPointFilter(tex);
+        case f_point:       return new PtexPointFilter(tex, opts);
         case f_bilinear:    return new PtexBilinearFilter(tex, opts);
         default:
         case f_box:         return new PtexBoxFilter(tex, opts);
@@ -435,7 +460,7 @@ PtexFilter* PtexFilter::getFilter(PtexTexture* tex, const PtexFilter::Options& o
 
     case Ptex::mt_triangle:
         switch (opts.filter) {
-        case f_point:       return new PtexPointFilterTri(tex);
+        case f_point:       return new PtexPointFilterTri(tex, opts);
         default:            return new PtexTriangleFilter(tex, opts);
         }
         break;
@@ -451,7 +476,7 @@ void PtexFilter::eval(PtexTexture* tx, const Options& opts,
     switch (tx->meshType()) {
     case Ptex::mt_quad:
         switch (opts.filter) {
-            case f_point:       PtexPointFilter(tx).eval(result, firstchan, nchannels, faceid, u, v, uw1, vw1, uw2, vw2, width, blur); break;
+            case f_point:       PtexPointFilter(tx, opts).eval(result, firstchan, nchannels, faceid, u, v, uw1, vw1, uw2, vw2, width, blur); break;
             case f_bilinear:    PtexBilinearFilter(tx, opts).eval(result, firstchan, nchannels, faceid, u, v, uw1, vw1, uw2, vw2, width, blur); break;
             default:
             case f_box:         PtexBoxFilter(tx, opts).eval(result, firstchan, nchannels, faceid, u, v, uw1, vw1, uw2, vw2, width, blur); break;
@@ -465,7 +490,7 @@ void PtexFilter::eval(PtexTexture* tx, const Options& opts,
 
     case Ptex::mt_triangle:
         switch (opts.filter) {
-            case f_point:       PtexPointFilterTri(tx).eval(result, firstchan, nchannels, faceid, u, v, uw1, vw1, uw2, vw2, width, blur); break;
+            case f_point:       PtexPointFilterTri(tx, opts).eval(result, firstchan, nchannels, faceid, u, v, uw1, vw1, uw2, vw2, width, blur); break;
             default:            PtexTriangleFilter(tx, opts).eval(result, firstchan, nchannels, faceid, u, v, uw1, vw1, uw2, vw2, width, blur); break;
         }
         break;

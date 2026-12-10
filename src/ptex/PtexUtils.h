@@ -202,6 +202,27 @@ void blend(const void* src, float weight, void* dst, bool flip,
 PTEXAPI
 void multalpha(void* data, int npixels, DataType dt, int nchannels, int alphachan);
 
+/// Read `n` channels of a texel as float, decoding all but channel `alpha` (relative to the first one) as value^gamma.
+inline void decodeTexel(float* dst, const void* src, DataType dt, int n, int alpha, float gamma)
+{
+    if (dt == dt_uint8) {
+        thread_local float table[256];
+        thread_local float tableGamma = 0;
+        if (tableGamma != gamma) {
+            for (int i = 0; i < 256; i++) table[i] = std::pow(float(i) / 255.0f, gamma);
+            tableGamma = gamma;
+        }
+        const uint8_t* s = static_cast<const uint8_t*>(src);
+        for (int c = 0; c < n; c++) dst[c] = c == alpha ? float(s[c]) / 255.0f : table[s[c]];
+    }
+    else {
+        ConvertToFloat(dst, src, dt, n);
+        for (int c = 0; c < n; c++) {
+            if (c != alpha) dst[c] = std::pow(std::max(dst[c], 0.0f), gamma);
+        }
+    }
+}
+
 PTEXAPI
 void divalpha(void* data, int npixels, DataType dt, int nchannels, int alphachan);
 

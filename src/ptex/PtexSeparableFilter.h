@@ -56,11 +56,14 @@ class PtexSeparableFilter : public PtexFilter
         _tx(tx), _options(opts), _result(0), _weight(0),
         _firstChanOffset(0), _nchan(0), _ntxchan(_tx->numChannels()),
         _dt(tx->dataType()), _uMode(tx->uBorderMode()), _vMode(tx->vBorderMode()),
-        _efm(tx->edgeFilterMode())
+        _efm(tx->edgeFilterMode()), _alpha(-1)
     {
         // if caller was compiled with older version of struct, set default for new opts
         if (_options.__structSize < (char*)&_options.noedgeblend - (char*)&_options) {
             _options.noedgeblend = 0;
+        }
+        if (opts.__structSize < int((char*)(&_options.gamma + 1) - (char*)&_options) || !(_options.gamma > 0)) {
+            _options.gamma = 1;
         }
     }
     virtual ~PtexSeparableFilter() {}
@@ -74,6 +77,9 @@ class PtexSeparableFilter : public PtexFilter
     void applyToCornerFace(PtexSeparableKernel& k, const Ptex::FaceInfo& f, int eid,
                            int cfaceid, const Ptex::FaceInfo& cf, int ceid);
     void apply(PtexSeparableKernel& k, int faceid, const Ptex::FaceInfo& f);
+    bool linear() const { return _options.gamma != 1; }
+    void applyData(PtexSeparableKernel& k, float* result, void* data);
+    void applyConstData(PtexSeparableKernel& k, float* result, void* data);
 
     PtexTexture* _tx;           // texture being evaluated
     Options _options;           // options
@@ -85,6 +91,7 @@ class PtexSeparableFilter : public PtexFilter
     DataType _dt;               // data type of texture
     BorderMode _uMode, _vMode;  // border modes (clamp,black,periodic)
     EdgeFilterMode _efm; // edge filter mode (rotate when kernel is rotated or not)
+    int _alpha;                 // alpha channel relative to the first one evaluated, or -1
 };
 
 PTEX_NAMESPACE_END

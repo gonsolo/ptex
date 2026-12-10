@@ -5,11 +5,13 @@ add_executable(wtest wtest.cpp)
 add_executable(rtest rtest.cpp)
 add_executable(ftest ftest.cpp)
 add_executable(halftest halftest.cpp)
+add_executable(gammatest gammatest.cpp)
 
 target_link_libraries(wtest ${PTEX_LIBRARY})
 target_link_libraries(rtest ${PTEX_LIBRARY})
 target_link_libraries(ftest ${PTEX_LIBRARY})
 target_link_libraries(halftest ${PTEX_LIBRARY})
+target_link_libraries(gammatest ${PTEX_LIBRARY})
 
 # create a function to add tests that compare output
 # file results
@@ -27,6 +29,7 @@ add_test(NAME wtest COMMAND wtest)
 add_compare_test(rtest)
 add_compare_test(ftest)
 add_test(NAME halftest COMMAND halftest)
+add_test(NAME gammatest COMMAND gammatest)
 
 set_tests_properties(rtest PROPERTIES DEPENDS wtest)
 set_tests_properties(ftest PROPERTIES DEPENDS wtest)

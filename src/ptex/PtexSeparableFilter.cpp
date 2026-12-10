@@ -54,6 +54,8 @@ void PtexSeparableFilter::eval(float* result, int firstChan, int nChannels,
     if (faceid < 0 || faceid >= _tx->numFaces()) return;
     _firstChanOffset = firstChan*DataSize(_dt);
     _nchan = std::min(nChannels, _ntxchan-firstChan);
+    int alpha = _tx->alphaChannel();
+    _alpha = alpha >= firstChan && alpha < firstChan + _nchan ? alpha - firstChan : -1;
 
     // get face info
     const FaceInfo& f = _tx->getFaceInfo(faceid);
@@ -61,7 +63,8 @@ void PtexSeparableFilter::eval(float* result, int firstChan, int nChannels,
     // if neighborhood is constant, just return constant value of face
     if (f.isNeighborhoodConstant()) {
         char* d = (char*) _tx->getConstantData(faceid) + _firstChanOffset;
-        Ptex::ConvertToFloat(result, d, _dt, _nchan);
+        if (linear()) PtexUtils::decodeTexel(result, d, _dt, _nchan, _alpha, _options.gamma);
+        else Ptex::ConvertToFloat(result, d, _dt, _nchan);
         return;
     }
 
@@ -121,7 +124,7 @@ void PtexSeparableFilter::eval(float* result, int firstChan, int nChannels,
 
     // normalize (both for data type and cumulative kernel weight applied)
     // and output result
-    float scale = 1.0f / (_weight * OneValue(_dt));
+    float scale = 1.0f / (_weight * (linear() ? 1.0f : OneValue(_dt)));
     for (int i = 0; i < _nchan; i++) result[i] = float(_result[i] * scale);
 
     // clear temp result
@@ -342,6 +345,38 @@ void PtexSeparableFilter::applyToCornerFace(PtexSeparableKernel& k, const Ptex::
 }
 
 
+void PtexSeparableFilter::applyData(PtexSeparableKernel& k, float* result, void* data)
+{
+    if (!linear()) {
+        k.apply(result, data, _dt, _nchan, _ntxchan);
+        return;
+    }
+    int pixelsize = DataSize(_dt) * _ntxchan;
+    float* texel = (float*) alloca(sizeof(float)*_nchan);
+    for (int j = 0; j < k.vw; j++) {
+        const char* p = (const char*)data + (size_t(k.v + j) * k.res.u() + k.u) * pixelsize;
+        for (int i = 0; i < k.uw; i++, p += pixelsize) {
+            PtexUtils::decodeTexel(texel, p, _dt, _nchan, _alpha, _options.gamma);
+            float w = k.ku[i] * k.kv[j];
+            for (int c = 0; c < _nchan; c++) result[c] += w * texel[c];
+        }
+    }
+}
+
+
+void PtexSeparableFilter::applyConstData(PtexSeparableKernel& k, float* result, void* data)
+{
+    if (!linear()) {
+        k.applyConst(result, data, _dt, _nchan);
+        return;
+    }
+    float* texel = (float*) alloca(sizeof(float)*_nchan);
+    PtexUtils::decodeTexel(texel, data, _dt, _nchan, _alpha, _options.gamma);
+    float w = k.weight();
+    for (int c = 0; c < _nchan; c++) result[c] += w * texel[c];
+}
+
+
 void PtexSeparableFilter::apply(PtexSeparableKernel& k, int faceid, const Ptex::FaceInfo& f)
 {
     assert(k.u >= 0 && k.u + k.uw <= k.res.u());
@@ -354,7 +389,12 @@ void PtexSeparableFilter::apply(PtexSeparableKernel& k, int faceid, const Ptex::
           (k.res.vlog2 == 0 || f.res.vlog2 == 0) ))
     {
         // texture is constant, or kernel will be after downresing to texture res
-        k.applyConst(_result, (char*)_tx->getConstantData(faceid) +_firstChanOffset, _dt, _nchan);
+        if (linear() && !f.isConstant()) {
+            // the stored constant value of a face is an average of encoded texels
+            PtexPtr<PtexFaceData> one ( _tx->getDataLinearReduced(faceid, Ptex::Res(0, 0), _options.gamma) );
+            if (one) applyConstData(k, _result, (char*)one->getData()+_firstChanOffset);
+        }
+        else applyConstData(k, _result, (char*)_tx->getConstantData(faceid) +_firstChanOffset);
         return;
     }
 
@@ -363,11 +403,12 @@ void PtexSeparableFilter::apply(PtexSeparableKernel& k, int faceid, const Ptex::
     while (k.res.vlog2 > f.res.vlog2) k.downresV();
 
     // get face data, and apply
-    PtexPtr<PtexFaceData> dh ( _tx->getData(faceid, k.res) );
+    PtexPtr<PtexFaceData> dh ( linear() ? _tx->getDataLinearReduced(faceid, k.res, _options.gamma)
+                                        : _tx->getData(faceid, k.res) );
     if (!dh) return;
 
     if (dh->isConstant()) {
-        k.applyConst(_result, (char*)dh->getData()+_firstChanOffset, _dt, _nchan);
+        applyConstData(k, _result, (char*)dh->getData()+_firstChanOffset);
         return;
     }
 
@@ -396,15 +437,15 @@ void PtexSeparableFilter::apply(PtexSeparableKernel& k, int faceid, const Ptex::
                 PtexPtr<PtexFaceData> th ( dh->getTile(tilev * ntilesu + tileu) );
                 if (th) {
                     if (th->isConstant())
-                        kt.applyConst(result, (char*)th->getData()+_firstChanOffset, _dt, _nchan);
+                        applyConstData(kt, result, (char*)th->getData()+_firstChanOffset);
                     else
-                        kt.apply(result, (char*)th->getData()+_firstChanOffset, _dt, _nchan, _ntxchan);
+                        applyData(kt, result, (char*)th->getData()+_firstChanOffset);
                 }
             }
         }
     }
     else {
-        k.apply(result, (char*)dh->getData()+_firstChanOffset, _dt, _nchan, _ntxchan);
+        applyData(k, result, (char*)dh->getData()+_firstChanOffset);
     }
 
     if (tanvecMode) {

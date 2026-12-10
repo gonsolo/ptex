@@ -105,6 +105,7 @@ public:
     virtual void getData(int faceid, void* buffer, int stride, Res res);
     virtual PtexFaceData* getData(int faceid);
     virtual PtexFaceData* getData(int faceid, Res res);
+    virtual PtexFaceData* getDataLinearReduced(int faceid, Res res, float gamma);
     virtual void* getConstantData(int faceid) final { return _constdata + faceid * _pixelsize; }
     virtual void getPixel(int faceid, int u, int v,
 			  float* result, int firstchan, int nchannels);
@@ -678,6 +679,9 @@ protected:
         ReductionKey() : _val(-1) {}
         ReductionKey(uint32_t faceid, Res res)
             : _val( int64_t(faceid)<<32 | uint32_t(16777619*((res.val()<<16) ^ faceid)) ) {}
+        // key of a reduction averaged in linear light: a nonzero tag keeps it apart from the plain one
+        ReductionKey(uint32_t faceid, Res res, uint16_t tag)
+            : _val( int64_t(faceid)<<32 | uint32_t(16777619*((res.val()<<16) ^ faceid ^ tag)) ) {}
 
         void copy(volatile ReductionKey& key) volatile
         {
